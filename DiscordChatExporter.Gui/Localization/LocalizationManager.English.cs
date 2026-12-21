@@ -109,6 +109,9 @@ public partial class LocalizationManager
             [nameof(ReverseMessageOrderLabel)] = "Reverse messages",
             [nameof(ReverseMessageOrderTooltip)] =
                 "Export messages in reverse chronological order (newest first)",
+            [nameof(UpdateExistingLabel)] = "Update existing export",
+            [nameof(UpdateExistingTooltip)] =
+                "If a JSON export file already exists, append only new messages sent after its last exported message ID (requires JSON format, no partition limit, and chronological order)",
             [nameof(FormatMarkdownLabel)] = "Format markdown",
             [nameof(FormatMarkdownTooltip)] =
                 "Process markdown, mentions, and other special tokens",

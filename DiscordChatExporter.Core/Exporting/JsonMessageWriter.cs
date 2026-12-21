@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
@@ -14,21 +15,45 @@ using PowerKit.Json.Extensions;
 
 namespace DiscordChatExporter.Core.Exporting;
 
-internal class JsonMessageWriter(Stream stream, ExportContext context)
-    : MessageWriter(stream, context)
+internal class JsonMessageWriter : MessageWriter
 {
-    private readonly Utf8JsonWriter _writer = new(
-        stream,
-        new JsonWriterOptions
+    private static readonly byte[] MessageIndent = "    "u8.ToArray();
+    private static readonly byte[] Comma = [(byte)','];
+
+    private readonly ExistingJsonExport? _appendState;
+    private readonly MemoryStream? _messageBuffer;
+    private readonly byte[]? _newLineBytes;
+    private readonly Utf8JsonWriter _writer;
+    private long _appendedMessagesCount;
+
+    public JsonMessageWriter(
+        Stream stream,
+        ExportContext context,
+        ExistingJsonExport? appendState = null
+    )
+        : base(stream, context)
+    {
+        _appendState = appendState;
+
+        if (appendState is not null)
         {
-            // https://github.com/Tyrrrz/DiscordChatExporter/issues/450
-            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            Indented = true,
-            // Validation errors may mask actual failures
-            // https://github.com/Tyrrrz/DiscordChatExporter/issues/413
-            SkipValidation = true,
+            _messageBuffer = new MemoryStream();
+            _newLineBytes = Encoding.UTF8.GetBytes(appendState.Value.NewLine);
         }
-    );
+
+        _writer = new Utf8JsonWriter(
+            _messageBuffer ?? stream,
+            new JsonWriterOptions
+            {
+                // https://github.com/Tyrrrz/DiscordChatExporter/issues/450
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                Indented = true,
+                // Validation errors may mask actual failures
+                // https://github.com/Tyrrrz/DiscordChatExporter/issues/413
+                SkipValidation = true,
+            }
+        );
+    }
 
     private async ValueTask<string> FormatMarkdownAsync(
         string markdown,
@@ -466,6 +491,12 @@ internal class JsonMessageWriter(Stream stream, ExportContext context)
     {
         await base.WriteMessageAsync(message, cancellationToken);
 
+        if (_messageBuffer is not null)
+        {
+            _messageBuffer.SetLength(0);
+            _writer.Reset(_messageBuffer);
+        }
+
         _writer.WriteStartObject();
         {
             // Metadata
@@ -663,12 +694,83 @@ internal class JsonMessageWriter(Stream stream, ExportContext context)
         _writer.WriteEndObject();
 
         await _writer.FlushAsync(cancellationToken);
+
+        if (
+            _appendState is { } appendState
+            && _messageBuffer is not null
+            && _newLineBytes is not null
+        )
+        {
+            if (_appendedMessagesCount == 0)
+            {
+                Stream.Seek(appendState.InsertOffset, SeekOrigin.Begin);
+
+                if (!appendState.IsEmpty)
+                    await Stream.WriteAsync(Comma, cancellationToken);
+            }
+            else
+            {
+                await Stream.WriteAsync(Comma, cancellationToken);
+            }
+
+            await Stream.WriteAsync(_newLineBytes, cancellationToken);
+            await WriteIndentedBufferAsync(_messageBuffer, _newLineBytes, cancellationToken);
+            await Stream.FlushAsync(cancellationToken);
+
+            _appendedMessagesCount++;
+        }
+    }
+
+    private async ValueTask WriteIndentedBufferAsync(
+        MemoryStream buffer,
+        byte[] newLineBytes,
+        CancellationToken cancellationToken
+    )
+    {
+        var memory = buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+        var lineStart = 0;
+
+        while (lineStart < memory.Length)
+        {
+            var span = memory.Span;
+            var lineEnd = span[lineStart..].IndexOf((byte)'\n');
+            var hasNewLine = lineEnd >= 0;
+            var segmentLength = hasNewLine ? lineEnd : memory.Length - lineStart;
+            var contentLength =
+                segmentLength > 0 && span[lineStart + segmentLength - 1] == (byte)'\r'
+                    ? segmentLength - 1
+                    : segmentLength;
+
+            await Stream.WriteAsync(MessageIndent, cancellationToken);
+            await Stream.WriteAsync(memory.Slice(lineStart, contentLength), cancellationToken);
+
+            if (hasNewLine)
+                await Stream.WriteAsync(newLineBytes, cancellationToken);
+
+            lineStart += hasNewLine ? lineEnd + 1 : segmentLength;
+        }
     }
 
     public override async ValueTask WritePostambleAsync(
         CancellationToken cancellationToken = default
     )
     {
+        if (_appendState is { } appendState)
+        {
+            if (_appendedMessagesCount == 0)
+                return;
+
+            var totalCount = appendState.ExistingMessageCount + _appendedMessagesCount;
+            var footer = Encoding.UTF8.GetBytes(
+                $"{appendState.NewLine}  ],{appendState.NewLine}  \"messageCount\": {totalCount}{appendState.NewLine}}}"
+            );
+
+            await Stream.WriteAsync(footer, cancellationToken);
+            Stream.SetLength(Stream.Position);
+            await Stream.FlushAsync(cancellationToken);
+            return;
+        }
+
         // Message array (detached end)
         _writer.WriteEndArray();
 
@@ -683,6 +785,9 @@ internal class JsonMessageWriter(Stream stream, ExportContext context)
     public override async ValueTask DisposeAsync()
     {
         await _writer.DisposeAsync();
+        if (_messageBuffer is not null)
+            await _messageBuffer.DisposeAsync();
+
         await base.DisposeAsync();
     }
 }

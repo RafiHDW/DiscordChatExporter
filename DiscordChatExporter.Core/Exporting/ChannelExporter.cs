@@ -1,9 +1,11 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using DiscordChatExporter.Core.Discord;
 using DiscordChatExporter.Core.Discord.Data;
 using DiscordChatExporter.Core.Exceptions;
+using DiscordChatExporter.Core.Exporting.Partitioning;
 using Gress;
 
 namespace DiscordChatExporter.Core.Exporting;
@@ -27,17 +29,43 @@ public class ChannelExporter(DiscordClient discord)
             );
         }
 
+        ExistingJsonExport? existingExport = null;
+        if (request.ShouldUpdateExisting)
+        {
+            ValidateUpdateRequest(request);
+
+            if (File.Exists(request.OutputFilePath))
+            {
+                existingExport = JsonExportTailReader.Read(
+                    request.OutputFilePath,
+                    request.Channel.Id
+                );
+            }
+        }
+
+        var effectiveAfter = request.After;
+        if (existingExport?.LastMessageId is { } lastMessageId)
+        {
+            effectiveAfter =
+                effectiveAfter is { } requestedAfter && requestedAfter > lastMessageId
+                    ? requestedAfter
+                    : lastMessageId;
+        }
+
         // Build context
         var context = new ExportContext(discord, request);
         await context.PopulateChannelsAndRolesAsync(cancellationToken);
 
         // Initialize the exporter before further checks to ensure the file is created even if
-        // an exception is thrown after this point.
-        await using var messageExporter = new MessageExporter(context);
+        // an exception is thrown after this point (skipped when updating an existing file).
+        await using var messageExporter = new MessageExporter(context, existingExport);
 
         // Check if the channel is empty
         if (request.Channel.IsEmpty)
         {
+            if (existingExport is not null)
+                return;
+
             throw new ChannelEmptyException(
                 $"Channel '{request.Channel.Name}' "
                     + $"of guild '{request.Guild.Name}' "
@@ -52,11 +80,19 @@ public class ChannelExporter(DiscordClient discord)
                 && !request.Channel.MayHaveMessagesBefore(request.Before.Value)
             )
             || (
-                request.After is not null
-                && !request.Channel.MayHaveMessagesAfter(request.After.Value)
+                effectiveAfter is not null
+                && !request.Channel.MayHaveMessagesAfter(effectiveAfter.Value)
+            )
+            || (
+                effectiveAfter is not null
+                && request.Before is not null
+                && effectiveAfter.Value.Value >= request.Before.Value.Value
             )
         )
         {
+            if (existingExport is not null)
+                return;
+
             throw new ChannelEmptyException(
                 $"Channel '{request.Channel.Name}' "
                     + $"of guild '{request.Guild.Name}' "
@@ -67,14 +103,14 @@ public class ChannelExporter(DiscordClient discord)
         var messages = !request.IsReverseMessageOrder
             ? discord.GetMessagesAsync(
                 request.Channel.Id,
-                request.After,
+                effectiveAfter,
                 request.Before,
                 progress,
                 cancellationToken
             )
             : discord.GetMessagesInReverseAsync(
                 request.Channel.Id,
-                request.After,
+                effectiveAfter,
                 request.Before,
                 progress,
                 cancellationToken
@@ -84,6 +120,14 @@ public class ChannelExporter(DiscordClient discord)
         {
             try
             {
+                if (
+                    existingExport?.LastMessageId is { } existingLastMessageId
+                    && message.Id.Value <= existingLastMessageId.Value
+                )
+                {
+                    continue;
+                }
+
                 // Resolve members for referenced users
                 foreach (var user in message.GetReferencedUsers())
                     await context.PopulateMemberAsync(user, cancellationToken);
@@ -103,6 +147,30 @@ public class ChannelExporter(DiscordClient discord)
                     ex
                 );
             }
+        }
+    }
+
+    private static void ValidateUpdateRequest(ExportRequest request)
+    {
+        if (request.Format != ExportFormat.Json)
+        {
+            throw new DiscordChatExporterException(
+                "Updating an existing export is only supported for the JSON format."
+            );
+        }
+
+        if (request.PartitionLimit is not NullPartitionLimit)
+        {
+            throw new DiscordChatExporterException(
+                "Updating an existing export cannot be used with partitioning."
+            );
+        }
+
+        if (request.IsReverseMessageOrder)
+        {
+            throw new DiscordChatExporterException(
+                "Updating an existing export cannot be used with reverse message order."
+            );
         }
     }
 }

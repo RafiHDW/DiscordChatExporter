@@ -6,7 +6,10 @@ using DiscordChatExporter.Core.Discord.Data;
 
 namespace DiscordChatExporter.Core.Exporting;
 
-internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
+internal partial class MessageExporter(
+    ExportContext context,
+    ExistingJsonExport? appendState = null
+) : IAsyncDisposable
 {
     private int _partitionIndex;
     private MessageWriter? _writer;
@@ -37,8 +40,16 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
         Directory.CreateDirectory(context.Request.OutputDirPath);
         var filePath = GetPartitionFilePath(context.Request.OutputFilePath, _partitionIndex);
 
-        var writer = CreateMessageWriter(filePath, context.Request.Format, context);
-        await writer.WritePreambleAsync(cancellationToken);
+        var writer = appendState is not null
+            ? new JsonMessageWriter(
+                new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read),
+                context,
+                appendState
+            )
+            : CreateMessageWriter(filePath, context.Request.Format, context);
+
+        if (appendState is null)
+            await writer.WritePreambleAsync(cancellationToken);
 
         return _writer = writer;
     }
@@ -72,7 +83,11 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // If not messages were written, force the creation of an empty file
+        // When updating an existing export with no new messages, leave the file untouched
+        if (MessagesExported <= 0 && appendState is not null)
+            return;
+
+        // If no messages were written, force the creation of an empty file
         if (MessagesExported <= 0)
             _ = await InitializeWriterAsync();
 

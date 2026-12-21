@@ -61,6 +61,9 @@ public partial class SettingsService()
     public partial bool LastIsReverseMessageOrder { get; set; }
 
     [ObservableProperty]
+    public partial bool LastShouldUpdateExisting { get; set; }
+
+    [ObservableProperty]
     public partial bool LastShouldFormatMarkdown { get; set; } = true;
 
     [ObservableProperty]

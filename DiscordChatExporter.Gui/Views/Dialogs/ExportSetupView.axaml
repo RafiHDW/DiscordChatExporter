@@ -235,6 +235,22 @@
                             />
                         </DockPanel>
 
+                        <!--  Update existing export  -->
+                        <DockPanel
+                            IsEnabled="{Binding CanUpdateExisting}"
+                            LastChildFill="False"
+                            ToolTip.Tip="{Binding LocalizationManager.UpdateExistingTooltip}"
+                        >
+                            <TextBlock
+                                DockPanel.Dock="Left"
+                                Text="{Binding LocalizationManager.UpdateExistingLabel}"
+                            />
+                            <ToggleSwitch
+                                DockPanel.Dock="Right"
+                                IsChecked="{Binding ShouldUpdateExisting}"
+                            />
+                        </DockPanel>
+
                         <!--  Markdown formatting  -->
                         <DockPanel
                             LastChildFill="False"

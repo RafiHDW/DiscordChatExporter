@@ -90,6 +90,12 @@ public abstract class ExportCommandBase : DiscordCommandBase
     public bool IsReverseMessageOrder { get; set; }
 
     [CommandOption(
+        "update",
+        Description = "Update an existing JSON export file by appending only new messages after the last exported message ID."
+    )]
+    public bool ShouldUpdateExisting { get; set; }
+
+    [CommandOption(
         "markdown",
         Description = "Process markdown, mentions, and other special tokens."
     )]
@@ -165,6 +171,26 @@ public abstract class ExportCommandBase : DiscordCommandBase
             if (!string.IsNullOrWhiteSpace(AssetsDirPath) && !ShouldDownloadAssets)
             {
                 throw new CommandException("Option --media-dir cannot be used without --media.");
+            }
+
+            if (ShouldUpdateExisting)
+            {
+                if (ExportFormat != ExportFormat.Json)
+                {
+                    throw new CommandException(
+                        "Option --update can only be used with the JSON export format."
+                    );
+                }
+
+                if (PartitionLimit != PartitionLimit.Null)
+                {
+                    throw new CommandException("Option --update cannot be used with --partition.");
+                }
+
+                if (IsReverseMessageOrder)
+                {
+                    throw new CommandException("Option --update cannot be used with --reverse.");
+                }
             }
 
             // Make sure the user does not try to export multiple channels into one file.
@@ -287,7 +313,8 @@ public abstract class ExportCommandBase : DiscordCommandBase
                                             ShouldDownloadAssets,
                                             ShouldReuseAssets,
                                             Locale,
-                                            IsUtcNormalizationEnabled
+                                            IsUtcNormalizationEnabled,
+                                            ShouldUpdateExisting
                                         );
 
                                         await Exporter.ExportChannelAsync(
