@@ -130,6 +130,8 @@ public partial class LocalizationManager
     public string MessageFilterTooltip => Get();
     public string ReverseMessageOrderLabel => Get();
     public string ReverseMessageOrderTooltip => Get();
+    public string UpdateExistingLabel => Get();
+    public string UpdateExistingTooltip => Get();
     public string FormatMarkdownLabel => Get();
     public string FormatMarkdownTooltip => Get();
     public string DownloadAssetsLabel => Get();

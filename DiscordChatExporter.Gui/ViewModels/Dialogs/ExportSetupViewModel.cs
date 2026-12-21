@@ -36,6 +36,7 @@ public partial class ExportSetupViewModel(
     public partial string? OutputPath { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUpdateExisting))]
     public partial ExportFormat SelectedFormat { get; set; }
 
     [ObservableProperty]
@@ -56,6 +57,7 @@ public partial class ExportSetupViewModel(
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PartitionLimit))]
+    [NotifyPropertyChangedFor(nameof(CanUpdateExisting))]
     public partial string? PartitionLimitValue { get; set; }
 
     [ObservableProperty]
@@ -63,7 +65,11 @@ public partial class ExportSetupViewModel(
     public partial string? MessageFilterValue { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUpdateExisting))]
     public partial bool IsReverseMessageOrder { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShouldUpdateExisting { get; set; }
 
     [ObservableProperty]
     public partial bool ShouldFormatMarkdown { get; set; }
@@ -83,6 +89,11 @@ public partial class ExportSetupViewModel(
     public bool IsSingleChannel => Channels?.Count == 1;
 
     public IReadOnlyList<ExportFormat> AvailableFormats { get; } = Enum.GetValues<ExportFormat>();
+
+    public bool CanUpdateExisting =>
+        SelectedFormat == ExportFormat.Json
+        && !IsReverseMessageOrder
+        && string.IsNullOrWhiteSpace(PartitionLimitValue);
 
     public bool IsAfterDateSet => AfterDate is not null;
 
@@ -109,6 +120,7 @@ public partial class ExportSetupViewModel(
         PartitionLimitValue = settingsService.LastPartitionLimitValue;
         MessageFilterValue = settingsService.LastMessageFilterValue;
         IsReverseMessageOrder = settingsService.LastIsReverseMessageOrder;
+        ShouldUpdateExisting = settingsService.LastShouldUpdateExisting;
         ShouldFormatMarkdown = settingsService.LastShouldFormatMarkdown;
         ShouldDownloadAssets = settingsService.LastShouldDownloadAssets;
         ShouldReuseAssets = settingsService.LastShouldReuseAssets;
@@ -124,7 +136,8 @@ public partial class ExportSetupViewModel(
             || ShouldDownloadAssets
             || ShouldReuseAssets
             || !string.IsNullOrWhiteSpace(AssetsDirPath)
-            || IsReverseMessageOrder;
+            || IsReverseMessageOrder
+            || (CanUpdateExisting && ShouldUpdateExisting);
 
         return Task.CompletedTask;
     }
@@ -191,6 +204,7 @@ public partial class ExportSetupViewModel(
         settingsService.LastPartitionLimitValue = PartitionLimitValue;
         settingsService.LastMessageFilterValue = MessageFilterValue;
         settingsService.LastIsReverseMessageOrder = IsReverseMessageOrder;
+        settingsService.LastShouldUpdateExisting = ShouldUpdateExisting;
         settingsService.LastShouldFormatMarkdown = ShouldFormatMarkdown;
         settingsService.LastShouldDownloadAssets = ShouldDownloadAssets;
         settingsService.LastShouldReuseAssets = ShouldReuseAssets;
